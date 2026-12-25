@@ -186,11 +186,15 @@
       border-bottom: 1px solid #f1f5f9;
       background: var(--card);
       overflow: hidden;
-      transition: transform 0.28s ease, opacity 0.28s ease, max-height 0.28s ease, padding 0.28s ease;
+      transition: transform 0.28s ease, opacity 0.28s ease, max-height 0.28s ease, padding 0.28s ease, background-color 0.15s ease;
     }
 
     .task-row:last-child {
       border-bottom: none;
+    }
+
+    .task-row.pressing {
+      background: #fef2f2;
     }
 
     .check-btn {
@@ -223,6 +227,10 @@
       position: relative;
       flex: 1;
       min-width: 0;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-touch-callout: none;
+      cursor: pointer;
     }
 
     .task-text {
@@ -367,10 +375,92 @@
       text-align: center;
       font-size: 12px;
       color: var(--muted);
+      line-height: 1.6;
     }
 
     .hidden {
       display: none !important;
+    }
+
+    /* Edit Modal */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(17, 24, 39, 0.45);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      z-index: 1200;
+    }
+
+    .modal-card {
+      width: 100%;
+      max-width: 420px;
+      background: var(--card);
+      border-radius: 16px;
+      padding: 18px;
+      box-shadow: 0 20px 45px rgba(0, 0, 0, 0.2);
+    }
+
+    .modal-title {
+      margin: 0 0 12px;
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--text);
+    }
+
+    .modal-input {
+      width: 100%;
+      height: 46px;
+      padding: 0 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      font-size: 16px;
+      color: var(--text);
+      outline: none;
+      margin-bottom: 14px;
+    }
+
+    .modal-input:focus {
+      border-color: var(--red);
+      box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.12);
+    }
+
+    .modal-actions {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .modal-right-actions {
+      display: flex;
+      gap: 8px;
+    }
+
+    .modal-btn {
+      height: 40px;
+      padding: 0 14px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: #fff;
+      color: var(--text);
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .modal-btn.save {
+      border: none;
+      background: var(--red);
+      color: #fff;
+    }
+
+    .modal-btn.delete {
+      border-color: #fecaca;
+      background: var(--red-soft);
+      color: var(--red-dark);
     }
 
     /* Screen effects */
@@ -440,12 +530,29 @@
         <button class="add-btn" type="submit">追加</button>
       </form>
       <section class="card" id="todoList"></section>
-      <p class="hint-note">○ を押すと「シュウィーン・パーン！」で完了します</p>
+      <p class="hint-note">○ で完了 ／ 文字を長押しで編集・削除</p>
     </main>
 
     <main id="doneView" class="hidden">
       <div id="doneList"></div>
     </main>
+  </div>
+
+  <!-- 編集モーダル -->
+  <div id="editModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="editModalTitle">
+    <div class="modal-card">
+      <h2 id="editModalTitle" class="modal-title">やることを編集</h2>
+      <form id="editForm" autocomplete="off">
+        <input id="editInput" class="modal-input" type="text" maxlength="120" placeholder="やることの内容" />
+        <div class="modal-actions">
+          <button id="editDeleteBtn" class="modal-btn delete" type="button">削除</button>
+          <div class="modal-right-actions">
+            <button id="editCancelBtn" class="modal-btn" type="button">キャンセル</button>
+            <button class="modal-btn save" type="submit">保存</button>
+          </div>
+        </div>
+      </form>
+    </div>
   </div>
 
   <script>
@@ -456,6 +563,7 @@
     let currentView = "todo";
     let soundEnabled = true;
     let audioCtx = null;
+    let editingTaskId = null;
 
     const todoView = document.getElementById("todoView");
     const doneView = document.getElementById("doneView");
@@ -471,6 +579,12 @@
     const fxCanvas = document.getElementById("fxCanvas");
     const flashLayer = document.getElementById("flashLayer");
     const ctx2d = fxCanvas.getContext("2d");
+
+    const editModal = document.getElementById("editModal");
+    const editForm = document.getElementById("editForm");
+    const editInput = document.getElementById("editInput");
+    const editCancelBtn = document.getElementById("editCancelBtn");
+    const editDeleteBtn = document.getElementById("editDeleteBtn");
 
     let particles = [];
     let convergeLines = [];
@@ -496,7 +610,6 @@
       if (audioCtx.state === "suspended") {
         audioCtx.resume().catch(() => {});
       }
-      // iOS Safari unlock silent buffer
       try {
         const buffer = audioCtx.createBuffer(1, 1, 22050);
         const source = audioCtx.createBufferSource();
@@ -535,7 +648,6 @@
       if (!ac) return;
       const now = ac.currentTime;
 
-      // 1. Charge sweep: "シュウィーン..."
       const sweep = ac.createOscillator();
       const sweepGain = ac.createGain();
       sweep.type = "sawtooth";
@@ -555,7 +667,6 @@
       sweep.start(now);
       sweep.stop(now + 0.4);
 
-      // 2. Burst punch + sparkle: "パーン！"
       const burstTime = now + 0.37;
       const kick = ac.createOscillator();
       const kickGain = ac.createGain();
@@ -598,7 +709,6 @@
         osc.stop(burstTime + 0.58);
       });
 
-      // 3. Strike slash: "シュッ！"
       const slashTime = now + 0.48;
       const slash = ac.createOscillator();
       const slashGain = ac.createGain();
@@ -634,7 +744,6 @@
       function frame() {
         ctx2d.clearRect(0, 0, window.innerWidth, window.innerHeight);
 
-        // Converging lines ("シュウィーン")
         for (let i = convergeLines.length - 1; i >= 0; i--) {
           const l = convergeLines[i];
           l.t += l.speed;
@@ -658,7 +767,6 @@
           if (l.t >= 1) convergeLines.splice(i, 1);
         }
 
-        // Burst sparkling stars ("パーン！" → キラキラ消える)
         for (let i = particles.length - 1; i >= 0; i--) {
           const pt = particles[i];
           pt.x += pt.vx;
@@ -796,6 +904,80 @@
       soundToggleBtn.classList.toggle("muted", !soundEnabled);
     }
 
+    function openEditModal(task) {
+      editingTaskId = task.id;
+      editInput.value = task.title;
+      editModal.classList.remove("hidden");
+      setTimeout(() => {
+        editInput.focus();
+        editInput.setSelectionRange(editInput.value.length, editInput.value.length);
+      }, 40);
+    }
+
+    function closeEditModal() {
+      editingTaskId = null;
+      editModal.classList.add("hidden");
+      editInput.blur();
+    }
+
+    function attachLongPress(el, row, task) {
+      let pressTimer = null;
+      let startX = 0;
+      let startY = 0;
+
+      const cancelPress = () => {
+        if (pressTimer) {
+          clearTimeout(pressTimer);
+          pressTimer = null;
+        }
+        row.classList.remove("pressing");
+      };
+
+      const startPress = (clientX, clientY) => {
+        if (row.dataset.animating === "1") return;
+        startX = clientX;
+        startY = clientY;
+        row.classList.add("pressing");
+        pressTimer = setTimeout(() => {
+          pressTimer = null;
+          row.classList.remove("pressing");
+          if (navigator.vibrate) navigator.vibrate(25);
+          openEditModal(task);
+        }, 480);
+      };
+
+      const movePress = (clientX, clientY) => {
+        if (!pressTimer) return;
+        if (Math.abs(clientX - startX) > 10 || Math.abs(clientY - startY) > 10) {
+          cancelPress();
+        }
+      };
+
+      el.addEventListener("touchstart", e => {
+        if (e.touches.length !== 1) return;
+        startPress(e.touches[0].clientX, e.touches[0].clientY);
+      }, { passive: true });
+      el.addEventListener("touchmove", e => {
+        if (e.touches.length !== 1) return;
+        movePress(e.touches[0].clientX, e.touches[0].clientY);
+      }, { passive: true });
+      el.addEventListener("touchend", cancelPress, { passive: true });
+      el.addEventListener("touchcancel", cancelPress, { passive: true });
+
+      el.addEventListener("mousedown", e => {
+        if (e.button !== 0) return;
+        startPress(e.clientX, e.clientY);
+      });
+      el.addEventListener("mousemove", e => movePress(e.clientX, e.clientY));
+      el.addEventListener("mouseup", cancelPress);
+      el.addEventListener("mouseleave", cancelPress);
+      el.addEventListener("contextmenu", e => {
+        e.preventDefault();
+        cancelPress();
+        openEditModal(task);
+      });
+    }
+
     function render() {
       const undone = tasks.filter(t => !t.done);
       const done = tasks
@@ -842,6 +1024,7 @@
           row.appendChild(textWrap);
 
           checkBtn.addEventListener("click", () => completeTask(task.id, row, checkBtn, strike));
+          attachLongPress(textWrap, row, task);
           todoListEl.appendChild(row);
         });
       } else {
@@ -937,14 +1120,12 @@
       const tx = rect.left + rect.width * 0.45;
       const ty = rect.top + rect.height * 0.5;
 
-      // Audio & charge effect
       playShuweeenPaan();
       row.classList.add("charging");
       checkBtn.classList.add("done-visual");
       checkBtn.textContent = "✓";
       spawnConverge(tx, ty);
 
-      // Burst sparkling stars ("パーン！")
       setTimeout(() => {
         row.classList.remove("charging");
         row.classList.add("bursting");
@@ -961,7 +1142,6 @@
         strike.classList.add("animate");
       }, 370);
 
-      // Collapse & persist
       setTimeout(() => {
         row.style.maxHeight = row.offsetHeight + "px";
         void row.offsetHeight;
@@ -993,6 +1173,33 @@
       taskInput.value = "";
       saveState();
       render();
+    });
+
+    editForm.addEventListener("submit", e => {
+      e.preventDefault();
+      const newText = editInput.value.trim();
+      if (!newText || !editingTaskId) return;
+      const target = tasks.find(t => t.id === editingTaskId);
+      if (target) {
+        target.title = newText;
+        saveState();
+      }
+      closeEditModal();
+      render();
+    });
+
+    editCancelBtn.addEventListener("click", closeEditModal);
+
+    editDeleteBtn.addEventListener("click", () => {
+      if (!editingTaskId) return;
+      tasks = tasks.filter(t => t.id !== editingTaskId);
+      saveState();
+      closeEditModal();
+      render();
+    });
+
+    editModal.addEventListener("click", e => {
+      if (e.target === editModal) closeEditModal();
     });
 
     viewToggleBtn.addEventListener("click", () => {
